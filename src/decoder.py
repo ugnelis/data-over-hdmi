@@ -165,11 +165,13 @@ def process_data_frame(cropped_frame, previous_data_frame, threshold, handled, u
         cropped_frame.astype(np.float32) - previous_data_frame.astype(np.float32)
     ))
 
-    def binarize_frame(frame):
+    def binarize_frame(frame, log_threshold=False):
         """Convert frame to binary using appropriate threshold."""
         if use_adaptive:
             # Use adaptive threshold for YUV-compressed video
             adaptive_thresh = calculate_adaptive_threshold(frame)
+            if log_threshold:
+                logging.debug(f"Adaptive threshold: {adaptive_thresh}, frame min={np.min(frame):.1f}, max={np.max(frame):.1f}")
             return (frame > adaptive_thresh).astype(np.uint8)
         else:
             return (frame > threshold).astype(np.uint8)
@@ -227,8 +229,9 @@ def calculate_adaptive_threshold(frame, log_stats=False):
     like 16/235 (TV range). This function finds a threshold between the
     two main clusters of pixel values.
     """
-    # Use Otsu's method for automatic threshold detection
-    frame_uint8 = frame.astype(np.uint8) if frame.dtype != np.uint8 else frame
+    # Ensure values are in valid uint8 range (important for float arrays from downsampling)
+    frame_clipped = np.clip(frame, 0, 255)
+    frame_uint8 = frame_clipped.astype(np.uint8)
     threshold_value, _ = cv2.threshold(frame_uint8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
 
     if log_stats:
