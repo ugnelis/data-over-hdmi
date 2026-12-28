@@ -1,9 +1,227 @@
 import logging
 from argparse import ArgumentParser
+import numpy as np
+import cv2
+import datetime
+import hashlib
+
+# Constants
+DEFAULT_FRAME_WIDTH = 1280
+DEFAULT_FRAME_HEIGHT = 720
+DEFAULT_BORDER_SIZE = 10
+DEFAULT_THRESHOLD = 128
+CHECKERBOARD_PATTERN_SIZE = 10
+START_MARKER_TOLERANCE = 10
+END_MARKER_COLOR = 255
+COLOR_TOLERANCE = 50
+FILE_SIZE_HEADER_LENGTH = 4
+MD5_HASH_LENGTH = 16
+CORRUPTED_FILE_SIZE_MARKER = 4294967295  # 0xFFFFFFFF
+DATA_CORRELATION_THRESHOLD = 5
+FRAME_SIMILARITY_THRESHOLD = 0.1
+
+
+def create_checkerboard_pattern(frame_height, frame_width):
+    """Create a checkerboard pattern for the start marker."""
+    checkerboard = np.zeros((frame_height, frame_width), dtype=np.uint8)
+    checkerboard[::CHECKERBOARD_PATTERN_SIZE, ::CHECKERBOARD_PATTERN_SIZE] = 255
+    return checkerboard
+
+
+def detect_start_marker(frame, checkerboard_pattern):
+    """Detect the start marker by comparing the frame to the checkerboard pattern."""
+    diff = np.mean(np.abs(frame - checkerboard_pattern))
+    return diff < START_MARKER_TOLERANCE
+
+
+def detect_end_marker(frame, tolerance=COLOR_TOLERANCE):
+    """Detect the end marker (white frame)."""
+    average_color = np.mean(frame)
+    return np.abs(average_color - END_MARKER_COLOR) < tolerance
+
+
+def process_data_frame(cropped_frame, previous_data_frame, threshold, handled):
+    """Process a data frame and determine if it should be added to binary data."""
+    if previous_data_frame is None:
+        return None, cropped_frame, False
+
+    data_correlation = np.mean(cropped_frame - previous_data_frame)
+
+    if data_correlation > DATA_CORRELATION_THRESHOLD:
+        if not handled:
+            binary_frame = (previous_data_frame > threshold).astype(np.uint8)
+            return binary_frame.flatten(), cropped_frame, False
+        return None, cropped_frame, False
+    elif (np.mean(cropped_frame - previous_data_frame) < FRAME_SIMILARITY_THRESHOLD
+          and not handled):
+        binary_frame = (cropped_frame > threshold).astype(np.uint8)
+        return binary_frame.flatten(), cropped_frame, True
+
+    return None, cropped_frame, handled
+
+
+def extract_frames_from_video(
+        input_video,
+        frame_width,
+        frame_height,
+        border_size,
+        threshold):
+    """Extract binary data frames from the video."""
+    cap = cv2.VideoCapture(input_video)
+    if not cap.isOpened():
+        raise Exception("Could not open video file")
+
+    checkerboard_pattern = create_checkerboard_pattern(frame_height, frame_width)
+
+    binary_data = []
+    in_file_data = False
+    previous_data_frame = None
+    handled = False
+
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        # Convert frame to grayscale
+        gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray_frame = cv2.resize(gray_frame, (frame_width, frame_height))
+
+        # Detect start marker
+        if detect_start_marker(gray_frame, checkerboard_pattern):
+            logging.info("Start marker detected!")
+            in_file_data = True
+            continue
+
+        # Detect end marker
+        if detect_end_marker(gray_frame):
+            logging.info("End marker detected!")
+            if not handled and previous_data_frame is not None:
+                binary_frame = (previous_data_frame > threshold).astype(np.uint8)
+                binary_data.append(binary_frame.flatten())
+            break
+
+        # Process file data frames
+        if in_file_data:
+            cropped_frame = gray_frame[
+                            border_size:frame_height - border_size,
+                            border_size:frame_width - border_size
+                            ]
+
+            binary_frame_data, previous_data_frame, handled = process_data_frame(
+                cropped_frame, previous_data_frame, threshold, handled
+            )
+
+            if binary_frame_data is not None:
+                binary_data.append(binary_frame_data)
+        else:
+            previous_data_frame = None
+
+    cap.release()
+
+    if not binary_data:
+        raise Exception("No file data found in the video")
+
+    return binary_data
+
+
+def parse_file_header(byte_array):
+    """Parse the file header and extract metadata."""
+    cursor = 0
+
+    # Extract file size
+    file_size = int.from_bytes(
+        byte_array[cursor:cursor + FILE_SIZE_HEADER_LENGTH],
+        byteorder="little"
+    )
+    logging.info(f"Original file size: {file_size} bytes")
+
+    if file_size == CORRUPTED_FILE_SIZE_MARKER:
+        raise Exception("Corrupted file size header detected!")
+
+    cursor += FILE_SIZE_HEADER_LENGTH
+
+    # Extract filename length and filename
+    filename_length = int(byte_array[cursor])
+    cursor += 1
+
+    try:
+        filename = byte_array[cursor:cursor + filename_length].tobytes().decode("utf-8")
+    except Exception:
+        raise Exception("Corrupted file name header detected!")
+
+    cursor += filename_length
+
+    # Extract MD5 hash
+    try:
+        file_md5_hash = byte_array[cursor:cursor + MD5_HASH_LENGTH].tobytes().hex()
+    except Exception:
+        raise Exception("Corrupted file hash header detected!")
+
+    cursor += MD5_HASH_LENGTH
+
+    return file_size, filename, file_md5_hash, cursor
+
+
+def verify_and_save_file(file_data, file_md5_hash, filename, output_file):
+    """Verify file integrity and save to disk."""
+    calculated_md5 = hashlib.md5(file_data).hexdigest()
+
+    if calculated_md5 == file_md5_hash:
+        logging.info(
+            f"Success!! Received and calculated MD5 hashes match: {calculated_md5}")
+    else:
+        logging.warning("Error!! MD5 mismatch with the received hash.")
+        logging.warning(f"Received MD5: {file_md5_hash}")
+        logging.warning(f"Calculated MD5: {calculated_md5}")
+
+    if output_file is None:
+        output_file = f"received_{filename}"
+
+    with open(output_file, "wb") as f:
+        f.write(file_data)
+
+    logging.info(f"File saved to {output_file}")
+
+
+def binary_video_to_file(
+        input_video,
+        output_file,
+        border_size=DEFAULT_BORDER_SIZE,
+        threshold=DEFAULT_THRESHOLD,
+        frame_width=DEFAULT_FRAME_WIDTH,
+        frame_height=DEFAULT_FRAME_HEIGHT):
+    """Convert a binary video back to the original file."""
+    # Extract binary data frames from video
+    binary_data = extract_frames_from_video(
+        input_video, frame_width, frame_height, border_size, threshold
+    )
+
+    # Combine all binary data into a single array
+    binary_array = np.concatenate(binary_data)
+
+    # Convert binary data back to bytes
+    byte_array = np.packbits(binary_array)
+
+    # Parse file header
+    file_size, filename, file_md5_hash, cursor = parse_file_header(byte_array)
+
+    # Extract the file data
+    logging.info(f"Extracting data from {cursor} to {cursor + file_size}")
+    file_data = byte_array[cursor:cursor + file_size]
+
+    # Verify and save file
+    verify_and_save_file(file_data, file_md5_hash, filename, output_file)
 
 
 def main(args):
+    """Main entry point for the decoder."""
     logging.basicConfig(level=logging.INFO)
+    start = datetime.datetime.now()
+    logging.info(f"Started decoding: {start}")
+    binary_video_to_file(args.input_video, None)
+    end = datetime.datetime.now()
+    logging.info(f"Decoded in: {end - start}")
 
 
 if __name__ == "__main__":

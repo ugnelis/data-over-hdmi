@@ -1,9 +1,186 @@
 import logging
 from argparse import ArgumentParser
 
+import numpy as np
+import cv2
+import datetime
+import os
+import hashlib
+
+# Constants
+DEFAULT_FRAME_WIDTH = 1280
+DEFAULT_FRAME_HEIGHT = 720
+DEFAULT_BORDER_SIZE = 10
+DEFAULT_FPS = 5
+CHECKERBOARD_PATTERN_SIZE = 10
+FILE_SIZE_HEADER_LENGTH = 4
+MD5_HASH_LENGTH = 16
+CHUNK_SIZE = 8192
+END_MARKER_REPEAT_COUNT = 4
+
+
+def calculate_file_hash(file_path):
+    """Calculate MD5 hash of a file."""
+    with open(file_path, "rb") as f:
+        file_hash = hashlib.md5()
+        while chunk := f.read(CHUNK_SIZE):
+            file_hash.update(chunk)
+    return file_hash
+
+
+def create_file_header(filename, file_size, file_hash):
+    """Create the file header containing size, filename, and hash."""
+    filename_bytes = filename.encode("utf-8")
+    filename_header = bytes([len(filename_bytes)]) + filename_bytes
+    file_size_header = np.array([file_size], dtype=np.uint32).tobytes()
+    file_hash_header = file_hash.digest()
+    return file_size_header + filename_header + file_hash_header
+
+
+def create_binary_frames(data_array, frame_width, frame_height, border_size):
+    """Convert binary data array into frames with borders."""
+    # Convert the data to binary (0s and 1s)
+    binary_data = np.unpackbits(data_array)
+
+    # Calculate the number of pixels needed per frame (excluding the border)
+    pixels_per_frame \
+        = (frame_width - 2 * border_size) * (frame_height - 2 * border_size)
+
+    # Calculate the number of frames required
+    num_frames = (len(binary_data) + pixels_per_frame - 1) // pixels_per_frame
+
+    # Pad the binary data to fit exactly into the frames
+    padding = num_frames * pixels_per_frame - len(binary_data)
+    if padding > 0:
+        binary_data = np.append(binary_data, np.zeros(padding, dtype=np.uint8))
+
+    # Reshape the binary data into frames (excluding the border)
+    frames = binary_data.reshape(
+        (num_frames, frame_height - 2 * border_size, frame_width - 2 * border_size)
+    )
+
+    # Convert binary frames to black and white images with borders
+    framed_frames = []
+    for frame in frames:
+        # Convert 0s to black (0) and 1s to white (255)
+        image = frame * 255
+        # Add a border around the frame
+        framed_frame = cv2.copyMakeBorder(
+            image, border_size, border_size, border_size, border_size,
+            cv2.BORDER_CONSTANT, value=255
+        )
+        framed_frames.append(framed_frame)
+
+    return framed_frames
+
+
+def create_start_marker(frame_height, frame_width):
+    """Create a checkerboard pattern start marker."""
+    checkerboard = np.zeros((frame_height, frame_width), dtype=np.uint8)
+    checkerboard[::CHECKERBOARD_PATTERN_SIZE, ::CHECKERBOARD_PATTERN_SIZE] = 255
+    return checkerboard
+
+
+def create_end_marker(frame_height, frame_width):
+    """Create a white frame end marker."""
+    return np.full((frame_height, frame_width), 255, dtype=np.uint8)
+
+
+def create_video_frames(framed_frames, frame_height, frame_width):
+    """Combine all frames including markers."""
+    start_marker = create_start_marker(frame_height, frame_width)
+    end_marker = create_end_marker(frame_height, frame_width)
+    random_frame = np.random.randint(
+        0, 256, (frame_height, frame_width), dtype=np.uint8)
+
+    video_frames = (
+            [start_marker] +
+            framed_frames +
+            [end_marker] * END_MARKER_REPEAT_COUNT +
+            [random_frame]
+    )
+    return video_frames
+
+
+def write_video_file(video_frames, output_video, frame_width, frame_height, fps):
+    """Write frames to a video file."""
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    out = cv2.VideoWriter(output_video, fourcc, fps, (frame_width, frame_height))
+
+    for frame in video_frames:
+        # Convert grayscale to BGR for video writing
+        out.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
+
+    out.release()
+
+
+def file_to_binary_video(
+        input_file,
+        output_video,
+        frame_width=DEFAULT_FRAME_WIDTH,
+        frame_height=DEFAULT_FRAME_HEIGHT,
+        border_size=DEFAULT_BORDER_SIZE):
+    """Convert a file to a binary video representation."""
+    # Extract the filename from the input_file path
+    filename = os.path.basename(input_file)
+
+    # Calculate MD5 Hash of file (fix: use input_file instead of filename)
+    file_hash = calculate_file_hash(input_file)
+
+    # Read the file in binary mode
+    with open(input_file, "rb") as f:
+        data = f.read()
+
+    # Convert binary data to a numpy array of uint8 (0-255)
+    data_array = np.frombuffer(data, dtype=np.uint8)
+
+    # Get the size of the original file (in bytes)
+    file_size = len(data_array)
+
+    # Create the file header
+    header = create_file_header(filename, file_size, file_hash)
+
+    # Combine the header and the file data
+    data_with_header = np.frombuffer(header + data, dtype=np.uint8)
+
+    logging.info(f"Total data with header: {len(data_with_header)} bytes.")
+    logging.info(f"File size: {file_size} bytes.")
+    logging.info(f"File hash: {file_hash.hexdigest()}")
+
+    # Create binary frames from the data
+    framed_frames = create_binary_frames(
+        data_with_header,
+        frame_width,
+        frame_height,
+        border_size,
+    )
+
+    # Create video frames with markers
+    video_frames = create_video_frames(
+        framed_frames,
+        frame_height,
+        frame_width,
+    )
+
+    # Write frames to video file
+    write_video_file(
+        video_frames,
+        output_video,
+        frame_width,
+        frame_height,
+        DEFAULT_FPS,
+    )
+    logging.info(f"Video saved to {output_video}")
+
 
 def main(args):
+    """Main entry point for the encoder."""
     logging.basicConfig(level=logging.INFO)
+    start = datetime.datetime.now()
+    logging.info(f"Started encoding: {start}")
+    file_to_binary_video(args.input_file, args.output_video)
+    end = datetime.datetime.now()
+    logging.info(f"Encoded in: {end - start}")
 
 
 if __name__ == "__main__":

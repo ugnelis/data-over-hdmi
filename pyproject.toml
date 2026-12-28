@@ -8,6 +8,8 @@ line-length = 88
 target-version = "py312"
 
 dependencies = [
+    "numpy (>=2.0.0,<2.3.0)",
+    "opencv-python (>=4.8.0,<5.0.0)",
 ]
 
 [dependency-groups]
