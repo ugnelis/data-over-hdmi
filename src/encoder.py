@@ -114,7 +114,7 @@ def write_video_file(video_frames, output_video, frame_width, frame_height, fps)
     out.release()
 
 
-def file_to_binary_video(
+def convert_file_to_binary_video(
         input_file,
         output_video,
         frame_width=DEFAULT_FRAME_WIDTH,
@@ -178,7 +178,7 @@ def main(args):
     logging.basicConfig(level=logging.INFO)
     start = datetime.datetime.now()
     logging.info(f"Started encoding: {start}")
-    file_to_binary_video(args.input_file, args.output_video)
+    convert_file_to_binary_video(args.input_file, args.output_video)
     end = datetime.datetime.now()
     logging.info(f"Encoded in: {end - start}")
 

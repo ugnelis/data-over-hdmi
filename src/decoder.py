@@ -184,7 +184,7 @@ def verify_and_save_file(file_data, file_md5_hash, filename, output_file):
     logging.info(f"File saved to {output_file}")
 
 
-def binary_video_to_file(
+def convert_binary_video_to_file(
         input_video,
         output_file,
         border_size=DEFAULT_BORDER_SIZE,
@@ -219,7 +219,7 @@ def main(args):
     logging.basicConfig(level=logging.INFO)
     start = datetime.datetime.now()
     logging.info(f"Started decoding: {start}")
-    binary_video_to_file(args.input_video, None)
+    convert_binary_video_to_file(args.input_video, None)
     end = datetime.datetime.now()
     logging.info(f"Decoded in: {end - start}")
 
