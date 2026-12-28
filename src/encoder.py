@@ -114,6 +114,26 @@ def write_video_file(video_frames, output_video, frame_width, frame_height, fps)
     out.release()
 
 
+def save_debug_frames(video_frames, output_video):
+    """Save each frame as an image file in a debug folder."""
+    # Get the base name of the output video without extension
+    base_name = os.path.splitext(os.path.basename(output_video))[0]
+    # Get the directory of the output video
+    output_dir = os.path.dirname(output_video) if os.path.dirname(output_video) else "."
+    # Create debug folder name
+    debug_folder = os.path.join(output_dir, f"{base_name}_debug")
+
+    # Create the debug folder if it doesn't exist
+    os.makedirs(debug_folder, exist_ok=True)
+
+    # Save each frame as a PNG file
+    for i, frame in enumerate(video_frames):
+        frame_filename = os.path.join(debug_folder, f"frame_{i:05d}.png")
+        cv2.imwrite(frame_filename, frame)
+
+    logging.info(f"Debug frames saved to {debug_folder} ({len(video_frames)} frames)")
+
+
 def convert_file_to_binary_video(
         input_file,
         output_video,
@@ -172,13 +192,17 @@ def convert_file_to_binary_video(
     )
     logging.info(f"Video saved to {output_video}")
 
+    return video_frames
+
 
 def main(args):
     """Main entry point for the encoder."""
     logging.basicConfig(level=logging.INFO)
     start = datetime.datetime.now()
     logging.info(f"Started encoding: {start}")
-    convert_file_to_binary_video(args.input_file, args.output_video)
+    video_frames = convert_file_to_binary_video(args.input_file, args.output_video)
+    if args.debug:
+        save_debug_frames(video_frames, args.output_video)
     end = datetime.datetime.now()
     logging.info(f"Encoded in: {end - start}")
 
@@ -189,4 +213,6 @@ if __name__ == "__main__":
         "--input-file", help="Input file to encode", required=True)
     parser.add_argument(
         "--output-video", help="Output video file", required=True)
+    parser.add_argument(
+        "--debug", action="store_true", help="Save debug frames to a folder")
     main(parser.parse_args())
