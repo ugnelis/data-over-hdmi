@@ -10,11 +10,12 @@ DEFAULT_FRAME_WIDTH = 1280
 DEFAULT_FRAME_HEIGHT = 720
 DEFAULT_BORDER_SIZE = 10
 DEFAULT_THRESHOLD = 128
-DEFAULT_PIXEL_SIZE = 4  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block
+DEFAULT_PIXEL_SIZE = 2  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block
 CHECKERBOARD_PATTERN_SIZE = 10
 START_MARKER_TOLERANCE = 10
 END_MARKER_COLOR = 255
 COLOR_TOLERANCE = 50
+END_MARKER_CONSECUTIVE_COUNT = 2  # Require multiple white frames to confirm end marker
 FILE_SIZE_HEADER_LENGTH = 4
 MD5_HASH_LENGTH = 16
 CORRUPTED_FILE_SIZE_MARKER = 4294967295  # 0xFFFFFFFF
@@ -36,9 +37,21 @@ def detect_start_marker(frame, checkerboard_pattern):
 
 
 def detect_end_marker(frame, tolerance=COLOR_TOLERANCE):
-    """Detect the end marker (white frame)."""
+    """Detect the end marker (white frame).
+    
+    The end marker is a completely white frame (all 255 pixels).
+    We check both the average color AND low variance to distinguish
+    from data frames that happen to have many white pixels.
+    """
     average_color = np.mean(frame)
-    return np.abs(average_color - END_MARKER_COLOR) < tolerance
+    # End marker should be nearly all white with very low variance
+    # Data frames with many 1s will still have significant variance
+    variance = np.var(frame)
+    
+    is_bright_enough = np.abs(average_color - END_MARKER_COLOR) < tolerance
+    is_uniform = variance < 100  # Uniform white frame has variance near 0
+    
+    return is_bright_enough and is_uniform
 
 
 def process_data_frame(cropped_frame, previous_data_frame, threshold, handled):
@@ -47,8 +60,11 @@ def process_data_frame(cropped_frame, previous_data_frame, threshold, handled):
         return None, cropped_frame, False
 
     # Use absolute difference to detect frame changes
-    # This correctly detects differences even when positive/negative changes cancel out
-    abs_diff = np.mean(np.abs(cropped_frame - previous_data_frame))
+    # Convert to float to avoid uint8 underflow when subtracting
+    # (e.g., 50 - 200 as uint8 = 106, not -150)
+    abs_diff = np.mean(np.abs(
+        cropped_frame.astype(np.float32) - previous_data_frame.astype(np.float32)
+    ))
 
     if abs_diff > DATA_CORRELATION_THRESHOLD:
         # Frames are different - output the previous frame
@@ -61,7 +77,13 @@ def process_data_frame(cropped_frame, previous_data_frame, threshold, handled):
         binary_frame = (cropped_frame > threshold).astype(np.uint8)
         return binary_frame.flatten(), cropped_frame, True
 
-    return None, cropped_frame, handled
+    # abs_diff is between thresholds - this shouldn't normally happen
+    # but if it does, treat as a new frame to avoid losing data
+    logging.debug(f"Ambiguous frame difference: {abs_diff:.2f}")
+    if not handled:
+        binary_frame = (previous_data_frame > threshold).astype(np.uint8)
+        return binary_frame.flatten(), cropped_frame, False
+    return None, cropped_frame, False
 
 
 def downsample_frame(frame, pixel_size, data_width, data_height):
@@ -117,11 +139,16 @@ def extract_frames_from_video(
     in_file_data = False
     previous_data_frame = None
     handled = False
+    consecutive_white_frames = 0
+    pending_white_frames = []  # Store frames that might be end markers or data
+    frame_count = 0
 
     while True:
         ret, frame = cap.read()
         if not ret:
             break
+
+        frame_count += 1
 
         # Convert frame to grayscale
         gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -131,15 +158,42 @@ def extract_frames_from_video(
         if detect_start_marker(gray_frame, checkerboard_pattern):
             logging.info("Start marker detected!")
             in_file_data = True
+            consecutive_white_frames = 0
+            pending_white_frames = []
             continue
 
-        # Detect end marker
-        if detect_end_marker(gray_frame):
-            logging.info("End marker detected!")
-            if not handled and previous_data_frame is not None:
-                binary_frame = (previous_data_frame > threshold).astype(np.uint8)
-                binary_data.append(binary_frame.flatten())
-            break
+        # Detect end marker - require multiple consecutive white frames
+        if in_file_data and detect_end_marker(gray_frame):
+            consecutive_white_frames += 1
+            # Store this frame in case it's actually data
+            cropped = gray_frame[
+                border_size:frame_height - border_size,
+                border_size:frame_width - border_size
+            ]
+            downsampled = downsample_frame(cropped, pixel_size, data_width, data_height)
+            pending_white_frames.append(downsampled)
+            
+            if consecutive_white_frames >= END_MARKER_CONSECUTIVE_COUNT:
+                logging.info(f"End marker detected after {frame_count} frames!")
+                # Output the last unhandled data frame before end marker
+                if not handled and previous_data_frame is not None:
+                    binary_frame = (previous_data_frame > threshold).astype(np.uint8)
+                    binary_data.append(binary_frame.flatten())
+                break
+            continue
+        
+        # If we had pending white frames but this frame is not white,
+        # those were actually data frames - process them now
+        if consecutive_white_frames > 0:
+            logging.debug(f"False end marker - processing {len(pending_white_frames)} pending frames as data")
+            for pending_frame in pending_white_frames:
+                binary_frame_data, previous_data_frame, handled = process_data_frame(
+                    pending_frame, previous_data_frame, threshold, handled
+                )
+                if binary_frame_data is not None:
+                    binary_data.append(binary_frame_data)
+            consecutive_white_frames = 0
+            pending_white_frames = []
 
         # Process file data frames
         if in_file_data:
@@ -163,6 +217,8 @@ def extract_frames_from_video(
             previous_data_frame = None
 
     cap.release()
+
+    logging.info(f"Extracted {len(binary_data)} data frames")
 
     if not binary_data:
         raise Exception("No file data found in the video")

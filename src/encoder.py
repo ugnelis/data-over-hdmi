@@ -12,7 +12,7 @@ DEFAULT_FRAME_WIDTH = 1280
 DEFAULT_FRAME_HEIGHT = 720
 DEFAULT_BORDER_SIZE = 10
 DEFAULT_FPS = 5
-DEFAULT_PIXEL_SIZE = 4  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block
+DEFAULT_PIXEL_SIZE = 2  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block
 CHECKERBOARD_PATTERN_SIZE = 10
 FILE_SIZE_HEADER_LENGTH = 4
 MD5_HASH_LENGTH = 16
@@ -120,9 +120,30 @@ def create_video_frames(framed_frames, frame_height, frame_width):
 
 
 def write_video_file(video_frames, output_video, frame_width, frame_height, fps):
-    """Write frames to a video file."""
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    """Write frames to a video file.
+    
+    Uses FFV1 lossless codec for AVI files, or mp4v for MP4 files.
+    For reliable pixel_size=1 encoding, use .avi extension for lossless output.
+    """
+    # Determine codec based on output file extension
+    ext = os.path.splitext(output_video)[1].lower()
+    
+    if ext == '.avi':
+        # FFV1 is a lossless codec - best for data integrity
+        fourcc = cv2.VideoWriter_fourcc(*"FFV1")
+        logging.info("Using FFV1 lossless codec for AVI output")
+    else:
+        # mp4v for MP4 files - note: this is lossy and may corrupt data at pixel_size=1
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        logging.info("Using mp4v codec (lossy) - consider using .avi for pixel_size=1")
+    
     out = cv2.VideoWriter(output_video, fourcc, fps, (frame_width, frame_height))
+    
+    if not out.isOpened():
+        # Fallback to mp4v if FFV1 is not available
+        logging.warning("Failed to open video writer, falling back to mp4v codec")
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        out = cv2.VideoWriter(output_video, fourcc, fps, (frame_width, frame_height))
 
     for frame in video_frames:
         # Convert grayscale to BGR for video writing
