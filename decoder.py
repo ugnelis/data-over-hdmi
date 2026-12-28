@@ -8,5 +8,6 @@ def main(args):
 
 if __name__ == "__main__":
     parser = ArgumentParser(description="Decoding video to file")
-    parser.add_argument("--input-video", help="Input video file to decode", required=True)
+    parser.add_argument(
+        "--input-video", help="Input video file to decode", required=True)
     main(parser.parse_args())
