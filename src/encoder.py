@@ -12,6 +12,7 @@ DEFAULT_FRAME_WIDTH = 1280
 DEFAULT_FRAME_HEIGHT = 720
 DEFAULT_BORDER_SIZE = 10
 DEFAULT_FPS = 5
+DEFAULT_PIXEL_SIZE = 4  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block
 CHECKERBOARD_PATTERN_SIZE = 10
 FILE_SIZE_HEADER_LENGTH = 4
 MD5_HASH_LENGTH = 16
@@ -37,33 +38,49 @@ def create_file_header(filename, file_size, file_hash):
     return file_size_header + filename_header + file_hash_header
 
 
-def create_binary_frames(data_array, frame_width, frame_height, border_size):
+def create_binary_frames(data_array, frame_width, frame_height, border_size, pixel_size):
     """Convert binary data array into frames with borders."""
     # Convert the data to binary (0s and 1s)
     binary_data = np.unpackbits(data_array)
 
-    # Calculate the number of pixels needed per frame (excluding the border)
-    pixels_per_frame \
-        = (frame_width - 2 * border_size) * (frame_height - 2 * border_size)
+    # Calculate the data area dimensions (excluding the border)
+    data_width = frame_width - 2 * border_size
+    data_height = frame_height - 2 * border_size
+
+    # Calculate how many data bits fit per frame (each bit uses pixel_size x pixel_size)
+    bits_per_row = data_width // pixel_size
+    bits_per_col = data_height // pixel_size
+    bits_per_frame = bits_per_row * bits_per_col
+    
+    logging.info(f"Creating {bits_per_col}x{bits_per_row} bits per frame (pixel_size={pixel_size})")
 
     # Calculate the number of frames required
-    num_frames = (len(binary_data) + pixels_per_frame - 1) // pixels_per_frame
+    num_frames = (len(binary_data) + bits_per_frame - 1) // bits_per_frame
 
     # Pad the binary data to fit exactly into the frames
-    padding = num_frames * pixels_per_frame - len(binary_data)
+    padding = num_frames * bits_per_frame - len(binary_data)
     if padding > 0:
         binary_data = np.append(binary_data, np.zeros(padding, dtype=np.uint8))
 
-    # Reshape the binary data into frames (excluding the border)
-    frames = binary_data.reshape(
-        (num_frames, frame_height - 2 * border_size, frame_width - 2 * border_size)
-    )
+    # Reshape the binary data into frames (logical grid of bits)
+    frames = binary_data.reshape((num_frames, bits_per_col, bits_per_row))
 
     # Convert binary frames to black and white images with borders
     framed_frames = []
     for frame in frames:
         # Convert 0s to black (0) and 1s to white (255)
         image = frame * 255
+
+        # Scale up each bit to pixel_size x pixel_size block
+        if pixel_size > 1:
+            image = np.repeat(np.repeat(image, pixel_size, axis=0), pixel_size, axis=1)
+
+        # Pad to fill the data area if dimensions don't divide evenly
+        pad_height = data_height - image.shape[0]
+        pad_width = data_width - image.shape[1]
+        if pad_height > 0 or pad_width > 0:
+            image = np.pad(image, ((0, pad_height), (0, pad_width)), constant_values=0)
+
         # Add a border around the frame
         framed_frame = cv2.copyMakeBorder(
             image, border_size, border_size, border_size, border_size,
@@ -139,7 +156,8 @@ def convert_file_to_binary_video(
         output_video,
         frame_width=DEFAULT_FRAME_WIDTH,
         frame_height=DEFAULT_FRAME_HEIGHT,
-        border_size=DEFAULT_BORDER_SIZE):
+        border_size=DEFAULT_BORDER_SIZE,
+        pixel_size=DEFAULT_PIXEL_SIZE):
     """Convert a file to a binary video representation."""
     # Extract the filename from the input_file path
     filename = os.path.basename(input_file)
@@ -166,6 +184,7 @@ def convert_file_to_binary_video(
     logging.info(f"Total data with header: {len(data_with_header)} bytes.")
     logging.info(f"File size: {file_size} bytes.")
     logging.info(f"File hash: {file_hash.hexdigest()}")
+    logging.info(f"Pixel size: {pixel_size}x{pixel_size}")
 
     # Create binary frames from the data
     framed_frames = create_binary_frames(
@@ -173,6 +192,7 @@ def convert_file_to_binary_video(
         frame_width,
         frame_height,
         border_size,
+        pixel_size,
     )
 
     # Create video frames with markers

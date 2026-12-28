@@ -10,6 +10,7 @@ DEFAULT_FRAME_WIDTH = 1280
 DEFAULT_FRAME_HEIGHT = 720
 DEFAULT_BORDER_SIZE = 10
 DEFAULT_THRESHOLD = 128
+DEFAULT_PIXEL_SIZE = 4  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block
 CHECKERBOARD_PATTERN_SIZE = 10
 START_MARKER_TOLERANCE = 10
 END_MARKER_COLOR = 255
@@ -45,19 +46,48 @@ def process_data_frame(cropped_frame, previous_data_frame, threshold, handled):
     if previous_data_frame is None:
         return None, cropped_frame, False
 
-    data_correlation = np.mean(cropped_frame - previous_data_frame)
+    # Use absolute difference to detect frame changes
+    # This correctly detects differences even when positive/negative changes cancel out
+    abs_diff = np.mean(np.abs(cropped_frame - previous_data_frame))
 
-    if data_correlation > DATA_CORRELATION_THRESHOLD:
+    if abs_diff > DATA_CORRELATION_THRESHOLD:
+        # Frames are different - output the previous frame
         if not handled:
             binary_frame = (previous_data_frame > threshold).astype(np.uint8)
             return binary_frame.flatten(), cropped_frame, False
         return None, cropped_frame, False
-    elif (np.mean(cropped_frame - previous_data_frame) < FRAME_SIMILARITY_THRESHOLD
-          and not handled):
+    elif abs_diff < FRAME_SIMILARITY_THRESHOLD and not handled:
+        # Frames are nearly identical (duplicate from video codec)
         binary_frame = (cropped_frame > threshold).astype(np.uint8)
         return binary_frame.flatten(), cropped_frame, True
 
     return None, cropped_frame, handled
+
+
+def downsample_frame(frame, pixel_size, data_width, data_height):
+    """Downsample frame by averaging pixel_size x pixel_size blocks.
+    
+    Uses the same calculation as the encoder to ensure consistent dimensions.
+    """
+    if pixel_size == 1:
+        return frame
+
+    # Use the same calculation as encoder for consistency
+    bits_per_row = data_width // pixel_size
+    bits_per_col = data_height // pixel_size
+
+    # Calculate the actual pixel dimensions used by the encoder
+    used_width = bits_per_row * pixel_size
+    used_height = bits_per_col * pixel_size
+
+    # Crop to the exact dimensions used by the encoder (excludes padding)
+    cropped = frame[:used_height, :used_width]
+
+    # Reshape and average the blocks
+    reshaped = cropped.reshape(bits_per_col, pixel_size, bits_per_row, pixel_size)
+    downsampled = reshaped.mean(axis=(1, 3))
+
+    return downsampled
 
 
 def extract_frames_from_video(
@@ -65,13 +95,23 @@ def extract_frames_from_video(
         frame_width,
         frame_height,
         border_size,
-        threshold):
+        threshold,
+        pixel_size):
     """Extract binary data frames from the video."""
     cap = cv2.VideoCapture(input_video)
     if not cap.isOpened():
         raise Exception("Could not open video file")
 
     checkerboard_pattern = create_checkerboard_pattern(frame_height, frame_width)
+
+    # Calculate data area dimensions (same as encoder)
+    data_width = frame_width - 2 * border_size
+    data_height = frame_height - 2 * border_size
+
+    # Log the expected dimensions
+    bits_per_row = data_width // pixel_size
+    bits_per_col = data_height // pixel_size
+    logging.info(f"Expecting {bits_per_col}x{bits_per_row} bits per frame (pixel_size={pixel_size})")
 
     binary_data = []
     in_file_data = False
@@ -108,8 +148,13 @@ def extract_frames_from_video(
                             border_size:frame_width - border_size
                             ]
 
+            # Downsample the frame based on pixel_size
+            downsampled_frame = downsample_frame(
+                cropped_frame, pixel_size, data_width, data_height
+            )
+
             binary_frame_data, previous_data_frame, handled = process_data_frame(
-                cropped_frame, previous_data_frame, threshold, handled
+                downsampled_frame, previous_data_frame, threshold, handled
             )
 
             if binary_frame_data is not None:
@@ -190,11 +235,12 @@ def convert_binary_video_to_file(
         border_size=DEFAULT_BORDER_SIZE,
         threshold=DEFAULT_THRESHOLD,
         frame_width=DEFAULT_FRAME_WIDTH,
-        frame_height=DEFAULT_FRAME_HEIGHT):
+        frame_height=DEFAULT_FRAME_HEIGHT,
+        pixel_size=DEFAULT_PIXEL_SIZE):
     """Convert a binary video back to the original file."""
     # Extract binary data frames from video
     binary_data = extract_frames_from_video(
-        input_video, frame_width, frame_height, border_size, threshold
+        input_video, frame_width, frame_height, border_size, threshold, pixel_size
     )
 
     # Combine all binary data into a single array
