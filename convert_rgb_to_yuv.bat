@@ -9,9 +9,9 @@ set /a PAD_BOTTOM=%RANDOM% %% 51
 
 powershell -Command "Write-Host 'Adding random padding: Left=%PAD_LEFT%, Right=%PAD_RIGHT%, Top=%PAD_TOP%, Bottom=%PAD_BOTTOM%' -ForegroundColor Green"
 
-ffmpeg -y -i "output.mp4" ^
+ffmpeg -y -i "output.avi" ^
 -vf "colorspace=all=bt709:iall=bt709:fast=1,format=yuv420p,setrange=tv,pad=iw+%PAD_LEFT%+%PAD_RIGHT%:ih+%PAD_TOP%+%PAD_BOTTOM%:%PAD_LEFT%:%PAD_TOP%:black" ^
 -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 ^
 -c:v libx264 -crf 18 -preset medium -c:a copy ^
-"output_hdmiish.mp4"
+"output_hdmiish.avi"
 
