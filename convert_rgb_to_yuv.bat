@@ -14,4 +14,3 @@ ffmpeg -y -i "output.avi" ^
 -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 ^
 -c:v libx264 -crf 0 -preset veryslow -c:a copy ^
 "output_hdmiish.avi"
-

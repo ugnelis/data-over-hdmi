@@ -10,7 +10,7 @@ DEFAULT_FRAME_WIDTH = 1280
 DEFAULT_FRAME_HEIGHT = 720
 DEFAULT_BORDER_SIZE = 10
 DEFAULT_THRESHOLD = 128
-DEFAULT_PIXEL_SIZE = 2  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block
+DEFAULT_PIXEL_SIZE = 2  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block # noqa: E501
 CHECKERBOARD_PATTERN_SIZE = 10
 START_MARKER_TOLERANCE = 10
 END_MARKER_COLOR = 235  # YUV/x264 compression often clamps white to ~235
@@ -22,7 +22,7 @@ CORRUPTED_FILE_SIZE_MARKER = 4294967295  # 0xFFFFFFFF
 DATA_CORRELATION_THRESHOLD = 5
 FRAME_SIMILARITY_THRESHOLD = 0.1
 # Auto-detection settings
-WHITE_BORDER_THRESHOLD = 180  # Threshold for detecting white border (lower for YUV compression)
+WHITE_BORDER_THRESHOLD = 180  # Threshold for detecting white border (lower for YUV compression) # noqa: E501
 MIN_BORDER_WIDTH = 5  # Minimum border width to detect
 AUTO_DETECT_ENABLED = True  # Enable auto-detection of data region
 
@@ -90,7 +90,13 @@ def detect_data_region(frame, white_threshold=WHITE_BORDER_THRESHOLD):
     # Check if we found a reasonable region (at least 100x100 and not the whole frame)
     if detected_w > 100 and detected_h > 100 and \
             (detected_w < w - 10 or detected_h < h - 10):
-        logging.debug(f"Detected region: left={left}, top={top}, w={detected_w}, h={detected_h}")
+        logging.debug(
+            f"Detected region: "
+            f"left={left}, "
+            f"top={top}, "
+            f"w={detected_w}, "
+            f"h={detected_h}"
+        )
         return (left, top, detected_w, detected_h)
 
     # Method 2: Fallback - use contour detection
@@ -153,7 +159,12 @@ def detect_end_marker(frame, tolerance=COLOR_TOLERANCE):
     return is_bright_enough and is_uniform
 
 
-def process_data_frame(cropped_frame, previous_data_frame, threshold, handled, use_adaptive=True):
+def process_data_frame(
+        cropped_frame,
+        previous_data_frame,
+        threshold,
+        handled,
+        use_adaptive=True):
     """Process a data frame and determine if it should be added to binary data."""
     if previous_data_frame is None:
         return None, cropped_frame, False
@@ -171,7 +182,10 @@ def process_data_frame(cropped_frame, previous_data_frame, threshold, handled, u
             # Use adaptive threshold for YUV-compressed video
             adaptive_thresh = calculate_adaptive_threshold(frame)
             if log_threshold:
-                logging.debug(f"Adaptive threshold: {adaptive_thresh}, frame min={np.min(frame):.1f}, max={np.max(frame):.1f}")
+                logging.debug(
+                    f"Adaptive threshold: {adaptive_thresh}, "
+                    f"frame min={np.min(frame):.1f}, "
+                    f"max={np.max(frame):.1f}")
             return (frame > adaptive_thresh).astype(np.uint8)
         else:
             return (frame > threshold).astype(np.uint8)
@@ -229,16 +243,27 @@ def calculate_adaptive_threshold(frame, log_stats=False):
     like 16/235 (TV range). This function finds a threshold between the
     two main clusters of pixel values.
     """
-    # Ensure values are in valid uint8 range (important for float arrays from downsampling)
+    # Ensure values are in valid uint8 range (important
+    # for float arrays from downsampling)
     frame_clipped = np.clip(frame, 0, 255)
     frame_uint8 = frame_clipped.astype(np.uint8)
-    threshold_value, _ = cv2.threshold(frame_uint8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    threshold_value, _ = cv2.threshold(
+        frame_uint8,
+        0,
+        255,
+        cv2.THRESH_BINARY + cv2.THRESH_OTSU
+    )
 
     if log_stats:
         min_val, max_val = np.min(frame), np.max(frame)
         mean_val = np.mean(frame)
         logging.info(
-            f"Frame stats: min={min_val:.1f}, max={max_val:.1f}, mean={mean_val:.1f}, otsu_thresh={threshold_value}")
+            f"Frame stats: "
+            f"min={min_val:.1f}, "
+            f"max={max_val:.1f}, "
+            f"mean={mean_val:.1f}, "
+            f"otsu_thresh={threshold_value}"
+        )
 
     return threshold_value
 
@@ -298,7 +323,10 @@ def extract_frames_from_video(
     # Log the expected dimensions
     bits_per_row = data_width // pixel_size
     bits_per_col = data_height // pixel_size
-    logging.info(f"Expecting {bits_per_col}x{bits_per_row} bits per frame (pixel_size={pixel_size})")
+    logging.info(
+        f"Expecting {bits_per_col}x{bits_per_row} "
+        f"bits per frame (pixel_size={pixel_size})"
+    )
 
     binary_data = []
     in_file_data = False
@@ -329,7 +357,8 @@ def extract_frames_from_video(
                 detected_region = detect_data_region(gray_frame)
                 if detected_region is not None:
                     x, y, w, h = detected_region
-                    logging.info(f"Auto-detected data region: x={x}, y={y}, w={w}, h={h}")
+                    logging.info(
+                        f"Auto-detected data region: x={x}, y={y}, w={w}, h={h}")
 
             # Extract and resize for start marker detection
             if detected_region is not None:
@@ -337,7 +366,8 @@ def extract_frames_from_video(
                 gray_frame = gray_frame[y:y + h, x:x + w]
 
             gray_frame = cv2.resize(gray_frame, (frame_width, frame_height))
-            checkerboard_pattern = create_checkerboard_pattern(frame_height, frame_width)
+            checkerboard_pattern = \
+                create_checkerboard_pattern(frame_height, frame_width)
 
             if detect_start_marker(gray_frame, checkerboard_pattern) or \
                     detect_start_marker_auto(gray_frame):
@@ -357,11 +387,18 @@ def extract_frames_from_video(
             detected_region = detect_data_region(gray_frame_original)
             if detected_region is not None:
                 x, y, w, h = detected_region
-                logging.info(f"Auto-detected data region from data frame: x={x}, y={y}, w={w}, h={h}")
+                logging.info(
+                    f"Auto-detected data region from data frame: "
+                    f"x={x}, y={y}, w={w}, h={h}"
+                )
             region_detection_done = True
             # Log pixel statistics of first data frame for debugging
             logging.info(
-                f"First data frame pixel stats: min={np.min(gray_frame_original)}, max={np.max(gray_frame_original)}, mean={np.mean(gray_frame_original):.1f}")
+                f"First data frame pixel stats: "
+                f"min={np.min(gray_frame_original)}, "
+                f"max={np.max(gray_frame_original)}, "
+                f"mean={np.mean(gray_frame_original):.1f}"
+            )
 
         # Extract the data region if detected (no margin to avoid misalignment)
         if detected_region is not None:
@@ -379,7 +416,10 @@ def extract_frames_from_video(
         var = np.var(gray_frame)
         # Log first few frames, every 20th frame, and frames that might be end markers
         if frame_count <= 5 or frame_count % 20 == 0 or avg > 180 or is_end_marker:
-            logging.debug(f"Frame {frame_count}: avg={avg:.1f}, var={var:.1f}, is_end={is_end_marker}")
+            logging.debug(
+                f"Frame {frame_count}: avg={avg:.1f}, "
+                f"var={var:.1f}, is_end={is_end_marker}"
+            )
 
         if in_file_data and is_end_marker:
             consecutive_white_frames += 1
@@ -396,7 +436,8 @@ def extract_frames_from_video(
                 # Output the last unhandled data frame before end marker
                 if not handled and previous_data_frame is not None:
                     adaptive_thresh = calculate_adaptive_threshold(previous_data_frame)
-                    binary_frame = (previous_data_frame > adaptive_thresh).astype(np.uint8)
+                    binary_frame = \
+                        (previous_data_frame > adaptive_thresh).astype(np.uint8)
                     binary_data.append(binary_frame.flatten())
                 break
             continue
@@ -404,7 +445,10 @@ def extract_frames_from_video(
         # If we had pending white frames but this frame is not white,
         # those were actually data frames - process them now
         if consecutive_white_frames > 0:
-            logging.debug(f"False end marker - processing {len(pending_white_frames)} pending frames as data")
+            logging.debug(
+                f"False end marker - processing {len(pending_white_frames)} "
+                f"pending frames as data"
+            )
             for pending_frame in pending_white_frames:
                 binary_frame_data, previous_data_frame, handled = process_data_frame(
                     pending_frame, previous_data_frame, threshold, handled
@@ -438,12 +482,15 @@ def extract_frames_from_video(
     cap.release()
 
     if not binary_data:
-        logging.warning(f"No data frames extracted! Processed {frame_count} frames total.")
+        logging.warning(
+            f"No data frames extracted! Processed {frame_count} frames total.")
     else:
-        logging.info(f"Extracted {len(binary_data)} data frames from {frame_count} total frames")
+        logging.info(
+            f"Extracted {len(binary_data)} data frames from {frame_count} total frames")
         if consecutive_white_frames < END_MARKER_CONSECUTIVE_COUNT:
             logging.warning(
-                f"End marker NOT detected! Video ended without proper end marker. Last consecutive_white_frames={consecutive_white_frames}")
+                f"End marker NOT detected! Video ended without proper end marker. "
+                f"Last consecutive_white_frames={consecutive_white_frames}")
 
     if not binary_data:
         raise Exception("No file data found in the video")

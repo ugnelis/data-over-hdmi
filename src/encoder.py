@@ -12,7 +12,7 @@ DEFAULT_FRAME_WIDTH = 1280
 DEFAULT_FRAME_HEIGHT = 720
 DEFAULT_BORDER_SIZE = 10
 DEFAULT_FPS = 5
-DEFAULT_PIXEL_SIZE = 2  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block
+DEFAULT_PIXEL_SIZE = 2  # Each data bit is represented by a PIXEL_SIZE x PIXEL_SIZE block # noqa: E501
 CHECKERBOARD_PATTERN_SIZE = 10
 FILE_SIZE_HEADER_LENGTH = 4
 MD5_HASH_LENGTH = 16
@@ -38,7 +38,12 @@ def create_file_header(filename, file_size, file_hash):
     return file_size_header + filename_header + file_hash_header
 
 
-def create_binary_frames(data_array, frame_width, frame_height, border_size, pixel_size):
+def create_binary_frames(
+        data_array,
+        frame_width,
+        frame_height,
+        border_size,
+        pixel_size):
     """Convert binary data array into frames with borders."""
     # Convert the data to binary (0s and 1s)
     binary_data = np.unpackbits(data_array)
@@ -51,8 +56,9 @@ def create_binary_frames(data_array, frame_width, frame_height, border_size, pix
     bits_per_row = data_width // pixel_size
     bits_per_col = data_height // pixel_size
     bits_per_frame = bits_per_row * bits_per_col
-    
-    logging.info(f"Creating {bits_per_col}x{bits_per_row} bits per frame (pixel_size={pixel_size})")
+
+    logging.info(f"Creating {bits_per_col}x{bits_per_row} bits "
+                 f"per frame (pixel_size={pixel_size})")
 
     # Calculate the number of frames required
     num_frames = (len(binary_data) + bits_per_frame - 1) // bits_per_frame
@@ -127,18 +133,23 @@ def write_video_file(video_frames, output_video, frame_width, frame_height, fps)
     """
     # Determine codec based on output file extension
     ext = os.path.splitext(output_video)[1].lower()
-    
-    if ext == '.avi':
+
+    if ext == ".avi":
         # FFV1 is a lossless codec - best for data integrity
         fourcc = cv2.VideoWriter_fourcc(*"FFV1")
         logging.info("Using FFV1 lossless codec for AVI output")
+    elif ext == ".mkv":
+        # FFV1 works well with MKV container - lossless
+        fourcc = cv2.VideoWriter_fourcc(*"FFV1")
+        logging.info("Using FFV1 lossless codec for MKV output")
     else:
         # mp4v for MP4 files - note: this is lossy and may corrupt data at pixel_size=1
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        logging.info("Using mp4v codec (lossy) - consider using .avi for pixel_size=1")
-    
+        logging.info(
+            "Using mp4v codec (lossy) - consider using .avi or .mkv for pixel_size=1")
+
     out = cv2.VideoWriter(output_video, fourcc, fps, (frame_width, frame_height))
-    
+
     if not out.isOpened():
         # Fallback to mp4v if FFV1 is not available
         logging.warning("Failed to open video writer, falling back to mp4v codec")
