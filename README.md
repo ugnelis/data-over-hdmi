@@ -7,6 +7,28 @@ Version 2 numbers every frame. You can start recording mid-loop, capture the sam
 frame many times and fill gaps from later loops. The decoder publishes a file
 only after its length and SHA-256 match the sender's metadata.
 
+## Connect the hardware
+
+![Mac HDMI output to Magewell HDMI IN, then USB 3.0 to the Windows PC](docs/images/connection.svg)
+
+<table>
+<tr>
+<td width="32%" align="center">
+<img src="docs/images/magewell-hdmi-gen2.png" alt="Magewell USB Capture HDMI Gen 2 showing the HDMI IN port" width="240">
+</td>
+<td>
+
+**[Magewell USB Capture HDMI Gen 2](https://www.magewell.com/products/usb-capture-hdmi-gen-2)**
+
+1. Connect the Mac's HDMI output to **HDMI IN** on the Magewell. If the Mac has only USB-C ports, use a USB-C to HDMI adapter.
+2. Connect the Magewell's USB cable to a **USB 3.0 port on the Windows PC**.
+
+[Start a transfer](#mac-to-windows-with-usb-capture-hdmi) &middot; [Photo by Magewell](https://www.magewell.com/static/product/capture/usb-capture-hdmi-gen-2/product/USBCaptureHDMIGen2_1.png)
+
+</td>
+</tr>
+</table>
+
 ## Try a local round trip
 
 Use Python 3.12 with a fresh virtual environment. From the project root, run
