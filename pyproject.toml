@@ -6,8 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 
 dependencies = [
-    "numpy (>=2.0.0,<2.3.0)",
-    "opencv-python (>=4.8.0,<5.0.0)",
+    "numpy (>=2.6.0,<3.0.0)",
+    "opencv-python (>=4.14.0.94,<5.0.0)",
 ]
 
 [project.scripts]
@@ -16,11 +16,12 @@ hdmi-decode = "data_over_hdmi.decoder:main"
 
 [dependency-groups]
 dev = [
-    "ruff (>=0.14.10,<0.15.0)"
+    "ruff (==0.17.8)",
+    "coverage (>=7.18.1,<8)",
 ]
 
 [build-system]
-requires = ["poetry-core>=2.0.0,<3.0.0"]
+requires = ["poetry-core>=2.5.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.ruff]

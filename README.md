@@ -185,7 +185,7 @@ synthetic payloads. The device test uses a mock capture card.
 
 ```sh
 python -m unittest discover -s tests -v
-python -m pip install "ruff==0.14.10" "coverage>=7.13,<8"
+python -m pip install "ruff==0.17.8" "coverage>=7.18.1,<8"
 ruff check src tests
 ruff format --check src tests
 coverage run -m unittest discover -s tests
