@@ -1,16 +1,18 @@
 [project]
 name = "data-over-hdmi"
-version = "0.1.0"
+version = "0.2.0"
 description = "File to video encoder and decoder to transfer via HDMI"
 readme = "README.md"
 requires-python = ">=3.12"
-line-length = 88
-target-version = "py312"
 
 dependencies = [
     "numpy (>=2.0.0,<2.3.0)",
     "opencv-python (>=4.8.0,<5.0.0)",
 ]
+
+[project.scripts]
+hdmi-encode = "data_over_hdmi.encoder:main"
+hdmi-decode = "data_over_hdmi.decoder:main"
 
 [dependency-groups]
 dev = [
@@ -22,6 +24,8 @@ requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.ruff]
+line-length = 88
+target-version = "py312"
 exclude = [
     ".bzr",
     ".direnv",
@@ -62,3 +66,8 @@ inline-quotes = "double"
 
 [tool.ruff.format]
 quote-style = "double"
+
+[tool.coverage.run]
+source = ["src/data_over_hdmi"]
+patch = ["subprocess"]
+parallel = true

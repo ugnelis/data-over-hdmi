@@ -1,199 +1,160 @@
 # Data Over HDMI
 
-Encode any file into a video stream that can be transmitted over HDMI and decoded on another computer using an HDMI
-capture card.
+Send a file as black and white video. Play it full screen on the sending computer
+and recover it from a capture card or a recording on the receiving computer.
 
-## How It Works
+Version 2 numbers every frame. You can start recording mid-loop, capture the same
+frame many times and fill gaps from later loops. The decoder publishes a file
+only after its length and SHA-256 match the sender's metadata.
 
-1. **Encoder** converts a file into a series of video frames where each pixel (or block of pixels) represents a binary
-   bit
-2. **Video** is played on one computer and transmitted via HDMI
-3. **Capture Card** on another computer records the video
-4. **Decoder** extracts the original file from the captured video
+## Try a local round trip
 
-### Frame Structure
+Use Python 3.12 with a fresh virtual environment. From the project root, run
 
-- **Start Marker**: Checkerboard pattern to signal data start
-- **Data Frames**: Binary data encoded as black (0) and white (1) pixels with white border
-- **End Marker**: Multiple consecutive white frames to signal data end
-
-## Installation
-
-### Using Poetry (Recommended)
-
-```bash
-# Install dependencies
-poetry install
-
-# Activate virtual environment
-poetry shell
+```sh
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+hdmi-encode --input-file README.md --output-video demo.mkv
+hdmi-decode --input-video demo.mkv
+cmp README.md received_README.md
 ```
 
-### Using pip
+On Windows, activate with `.venv\Scripts\activate` in Command Prompt and compare
+with `fc /b README.md received_README.md`. Poetry users can run `poetry install`
+and prefix the commands with `poetry run`.
 
-```bash
-# Create virtual environment
-python -m venv venv
+For development, `python -m pip install -r requirements.txt` and the original
+scripts also work without installing the package.
 
-# Activate (Windows)
-.\venv\Scripts\activate
-
-# Activate (Linux/Mac)
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
+```sh
+python src/encoder.py --input-file README.md --output-video example.avi
+python src/decoder.py --input-video example.avi --output-file restored.md
 ```
 
-### Requirements
+Use MKV or AVI for lossless FFV1. The optional MP4 writer uses lossy MPEG-4
+video. Always test your settings locally before sending an important file.
+The sample PDFs use Git LFS. A checkout without the LFS objects contains short
+text pointers, so the examples use the README.
 
-- Python 3.12+
-- OpenCV (`opencv-python>=4.8.0`)
-- NumPy (`numpy>=2.0.0`)
-- FFmpeg (for HDMI simulation) - [Download FFmpeg](https://ffmpeg.org/download.html)
+## Send over HDMI
 
-## Usage
+1. Connect the sender's HDMI output to the receiver's capture card. Start with
+   a 1280×720 signal and keep the full white border visible. Disable overscan,
+   overlays and motion smoothing. Keep the pointer off the video.
+2. On the sender, create a video and loop it on the HDMI display. The shell
+   helper requires FFplay and plays continuously until you press **q**.
 
-### Basic Encode/Decode (No HDMI)
+   ```sh
+   hdmi-encode --input-file archive.zip --output-video transfer.mkv
+   ./play_output.sh transfer.mkv
+   ```
 
-```bash
-# Encode a file to video
-python src/encoder.py --input-file myfile.pdf --output-video output.avi
+   On Windows or without Bash, use
+   `ffplay -fs -loop 0 -noframedrop -an -sn -i transfer.mkv`.
+3. On the receiver, choose the OpenCV device index for your capture card.
+   For a 720p transfer with a five-minute capture budget, run
 
-# Decode video back to file
-python src/decoder.py --input-video output.avi
+   ```sh
+   hdmi-decode --device 0 --timeout 300 --output-file restored.zip
+   ```
+
+   The decoder stops at the first complete, verified transfer. Allow time for
+   several loops. The timeout is checked between device reads. A blocked driver
+   can delay it. For a recording, use `hdmi-decode --input-video capture.mkv`.
+4. Check the exit code and the verification message. A nonzero exit means the
+   transfer failed. The receiver discards its temporary files on normal failure
+   or interruption. Keep one decoding session open across loops.
+
+Video exposes both the filename and the content. The checks detect accidental
+corruption. They provide no authentication or encryption. Only open recovered
+files from a trusted source.
+
+## Options and trade-offs
+
+| Option | Default | Effect |
+|---|---|---|
+| `--resolution` | Encode 720p, decode auto | 720p or 1080p. For live 1080p use `--resolution 1080p` on both ends to request the matching device mode. |
+| `--pixel-size` | Encode 2, decode auto | 1–4 pixels per side of a bit. Larger blocks tolerate more scaling and compression. |
+| `--fps` | 10 | Encoder playback rate. Lower it if many frames are lost. |
+| `--parity` | 8 | One extra recovery frame per group of 1–64 data frames. Set 0 to disable group parity. |
+| `--debug` | Off | Encoder also writes PNGs to a new `<stem>_debug` directory. They contain file data. |
+| `--output-file` | `received_<name>` | Receiver destination. An overlong prefixed name falls back to `received_file`. |
+| `--overwrite` | Off | Explicitly replace an existing destination after success. Both CLIs support this. |
+| `--threshold` | Automatic | Receiver override from 0 to 254. Try 128 if brightness detection fails. |
+| `--max-bytes` | 16 GiB | Receiver limit on declared file size, expressed in bytes. |
+| `--timeout` | 0 | Maximum capture duration in seconds. Zero waits until completion or end of input. |
+| `--no-legacy` | Off | Only look for version 2 frames. |
+
+At 720p and 10 FPS, the following estimates include headers, error correction
+and one parity frame per eight data frames. Short final groups, playback gaps
+and extra loops reduce the effective rate.
+
+| Pixel size | Payload bytes per data frame | MiB per minute |
+|---|---:|---:|
+| 1 | 106,475 | 54.16 |
+| 2 | 26,379 | 13.42 |
+| 3 | 11,537 | 5.87 |
+| 4 | 6,355 | 3.23 |
+
+The encoder reads the source twice, once for its digest and once to emit
+frames. The receiver writes directly to a temporary file by frame index. RAM
+holds a few working frames and index bookkeeping. Allow disk space for the
+destination and pending parity data. The default no-overwrite mode uses a
+hard link to publish atomically and requires a filesystem that supports it.
+
+## How recovery works
+
+- The decoder locates the white border, resizes the region and averages each
+  pixel block. Otsu thresholding operates on those same integer averages.
+- Every frame carries its own metadata and CRC. A burst of bad pixels can be
+  corrected within a frame. Frames that still fail CRC are skipped.
+- One XOR recovery frame repairs one missing data frame in its group. If two
+  are missing, another loop can supply either one. Duplicate frames and frames
+  from other transfers are ignored after the receiver selects a transfer.
+- The receiver checks the complete file even when all frame checks passed.
+
+For the byte layout and error correction algorithm, see
+[the protocol specification](PROTOCOL.md).
+
+### Older videos
+
+The decoder also reads complete original-format videos with their dotted
+start marker and MD5 checksum. Specify `--pixel-size` for legacy videos made
+with a value other than 2. Legacy frames have no sequence numbers. Use the
+original frame rate and a single uninterrupted pass. Older decoders cannot
+read version 2 videos.
+
+### Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| No valid transfer | Confirm the capture source and full border. Try native resolution and larger pixel blocks. |
+| Missing frames | Record additional loops in the same capture. Lower FPS or reduce the parity group size. |
+| Hash mismatch | Keep the original file. Repeat the transfer with lossless video and check for cropping or overlays. |
+| Output already exists | Choose another name or intentionally pass `--overwrite`. |
+| Video writer unavailable | Check that your OpenCV build includes FFV1 support. The encoder never silently substitutes a lossy codec. |
+
+## Development and capture simulation
+
+Run the test suite from the repository root. FFmpeg with libx264 enables
+the optional capture simulations. Tests use temporary directories and
+synthetic payloads. The device test uses a mock capture card.
+
+```sh
+python -m unittest discover -s tests -v
+python -m pip install "ruff==0.14.10" "coverage>=7.13,<8"
+ruff check src tests
+ruff format --check src tests
+coverage run -m unittest discover -s tests
+coverage combine
+coverage report -m
 ```
 
-### HDMI Simulation (with YUV conversion and compression)
-
-```bash
-# Encode and simulate HDMI capture
-.\encode_and_convert.bat
-
-# Decode the simulated capture
-.\decode_hdmiish.bat
-```
-
-## Configuration
-
-### Pixel Size (`DEFAULT_PIXEL_SIZE`)
-
-Controls how many pixels represent each data bit. **Must match in both encoder and decoder!**
-
-| Pixel Size | Bits/Frame (1280x720) | Robustness | Use Case                |
-|------------|-----------------------|------------|-------------------------|
-| 1          | 882,000               | Low        | Lossless capture only   |
-| 2          | 220,500               | Medium     | High-quality capture    |
-| 3          | 97,860                | High       | Standard capture        |
-| 4          | 55,125                | Very High  | Lossy capture/streaming |
-
-Edit in `src/encoder.py` and `src/decoder.py`:
-
-```python
-DEFAULT_PIXEL_SIZE = 2  # Change to 1, 2, 3, or 4
-```
-
-### Video Codec Settings
-
-#### For Direct Encode (encoder.py)
-
-- **AVI format**: Uses FFV1 lossless codec (recommended)
-- **MP4 format**: Uses mp4v lossy codec (only works with pixel_size ≥ 2)
-
-#### For HDMI Simulation (convert_rgb_to_yuv.bat)
-
-The `-crf` (Constant Rate Factor) controls x264 encoding quality:
-
-| CRF   | Quality        | File Size | Simulates                 |
-|-------|----------------|-----------|---------------------------|
-| 0     | Lossless       | Largest   | Professional PCIe capture |
-| 10-15 | Near-lossless  | Large     | High-end USB3 capture     |
-| 18-20 | High quality   | Medium    | Mid-range capture cards   |
-| 23-28 | Medium quality | Small     | Budget capture cards      |
-
-```batch
-REM In convert_rgb_to_yuv.bat:
--c:v libx264 -crf 0 -preset veryslow     # Lossless (for testing)
--c:v libx264 -crf 15 -preset medium      # Realistic high-quality capture
--c:v libx264 -crf 23 -preset fast        # Budget capture simulation
-```
-
-**Recommended combinations:**
-
-| Capture Quality | CRF   | Pixel Size     |
-|-----------------|-------|----------------|
-| Lossless        | 0     | 1-4 (all work) |
-| High quality    | 10-15 | 2+             |
-| Medium quality  | 18-23 | 3+             |
-| Low quality     | 25+   | 4+             |
-
-## HDMI Capture Details
-
-### What HDMI Does
-
-- **HDMI signal**: Lossless digital transmission
-- **Capture cards**: Usually compress video (H.264/H.265)
-
-### Simulation Components
-
-The `convert_rgb_to_yuv.bat` script simulates HDMI capture by:
-
-1. **Color space conversion**: RGB → YUV (BT.709)
-2. **Chroma subsampling**: YUV420p (typical for capture cards)
-3. **Random padding**: Simulates capture offset/borders
-4. **H.264 compression**: Simulates capture card encoding
-
-### Auto-Detection
-
-The decoder automatically:
-
-- Detects the data region within padded frames
-- Finds the white border around data
-- Adjusts thresholds for YUV color range
-
-## Batch Files
-
-| File                     | Purpose                       |
-|--------------------------|-------------------------------|
-| `encoder.bat`            | Encode file to AVI            |
-| `decoder.bat`            | Decode AVI to file            |
-| `encode_and_convert.bat` | Encode + HDMI simulation      |
-| `decode_hdmiish.bat`     | Decode simulated HDMI capture |
-| `convert_rgb_to_yuv.bat` | FFmpeg HDMI simulation        |
-
-## Troubleshooting
-
-### "Corrupted file size header detected"
-
-- Encoder and decoder pixel_size don't match
-- Video quality too low (increase pixel_size or lower CRF)
-- End marker not detected (check video has proper ending)
-
-### MD5 Mismatch
-
-- Video compression is corrupting data
-- Try: Lower CRF value, higher pixel_size
-- For lossless: Use CRF 0 or AVI without HDMI simulation
-
-### Start/End Marker Not Detected
-
-- Video is too compressed
-- Frame dimensions don't match expected (1280x720)
-- Try increasing `COLOR_TOLERANCE` in decoder.py
-
-### Works with pixel_size=1 but not higher
-
-- The FFmpeg CRF is too high (lossy)
-- Change to `-crf 0` for lossless
-- Or use higher pixel_size with current CRF
-
-## Data Rates
-
-At 5 FPS with 1280x720 resolution:
-
-| Pixel Size | Bits/Second | Bytes/Second | MB/Minute |
-|------------|-------------|--------------|-----------|
-| 1          | 4,410,000   | 551,250      | 31.5      |
-| 2          | 1,102,500   | 137,812      | 7.9       |
-| 3          | 489,300     | 61,162       | 3.5       |
-| 4          | 275,625     | 34,453       | 2.0       |
+The Windows helpers use the local Python scripts. Run
+`encode_and_convert.bat myfile.bin` from the project root to write
+`output.avi`, add random padding and YUV420p H.264 compression with FFmpeg,
+then play `output_hdmiish.avi` in VLC. Run `decode_hdmiish.bat` to recover it.
+The encoder helpers default to README.md and refuse to replace existing
+videos. The tests also cover 60 FPS duplication, dropped frames, rescaling,
+black lead-in frames and H.264 at CRF 0, 15 and 23.

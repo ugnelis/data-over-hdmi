@@ -1,4 +1,7 @@
 @echo off
-powershell -Command "Write-Host 'Encoding file' -ForegroundColor Green"
-python .\src\encoder.py --input-file .\sample.pdf --output-video .\output.avi
+setlocal
+set "SOURCE=%~1"
+if not defined SOURCE set "SOURCE=README.md"
+python .\src\encoder.py --input-file "%SOURCE%" --output-video .\output.avi
+if errorlevel 1 exit /b 1
 vlc output.avi
