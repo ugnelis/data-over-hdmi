@@ -37,6 +37,22 @@ video. Always test your settings locally before sending an important file.
 The sample PDFs use Git LFS. A checkout without the LFS objects contains short
 text pointers, so the examples use the README.
 
+## Mac to Windows with USB Capture HDMI
+
+Set the Mac's mirrored HDMI display to 1920x1080. Install the project
+dependencies on both computers, FFplay on macOS and FFmpeg on Windows.
+Run these commands from the respective project directories.
+
+1. On the Mac, run `bash send.sh README.md` or replace README.md with a
+   quoted file path. Leave FFplay full screen. The script loops a temporary
+   1080p video at 10 fps with 4-pixel blocks.
+2. On Windows, close any app using the card and run `.\receive.bat`.
+   It reads USB Capture HDMI at 1080p30 and saves a verified
+   `received_<name>` in the current directory without overwriting files.
+   Use `--timeout 0` for transfers longer than five minutes or
+   `--output-file restored.bin` to choose another destination.
+3. After verification, press **q** in FFplay to stop and remove the temporary video.
+
 ## Send over HDMI
 
 1. Connect the sender's HDMI output to the receiver's capture card. Start with
