@@ -39,19 +39,45 @@ text pointers, so the examples use the README.
 
 ## Mac to Windows with USB Capture HDMI
 
-Set the Mac's mirrored HDMI display to 1920x1080. Install the project
-dependencies on both computers, FFplay on macOS and FFmpeg on Windows.
-Run these commands from the respective project directories.
+Mirror the Mac display at 1920x1080 and 60 Hz. Install the project dependencies
+on both machines, FFplay on macOS and FFmpeg on Windows. Run each command
+from the project directory on that machine. SSH and networking are unnecessary.
 
-1. On the Mac, run `bash send.sh README.md` or replace README.md with a
-   quoted file path. Leave FFplay full screen. The script loops a temporary
-   1080p video at 10 fps with 4-pixel blocks.
-2. On Windows, close any app using the card and run `.\receive.bat`.
-   It reads USB Capture HDMI at 1080p30 and saves a verified
-   `received_<name>` in the current directory without overwriting files.
-   Use `--timeout 0` for transfers longer than five minutes or
-   `--output-file restored.bin` to choose another destination.
-3. After verification, press **q** in FFplay to stop and remove the temporary video.
+1. On Windows, close other apps using the card and run `.\receive.bat`.
+   Wait for `Waiting on USB Capture HDMI`. Use `.\receive.bat --timeout 0` to
+   disable the five-minute limit, which includes waiting for the sender.
+2. On the Mac, run `bash send.sh README.md` or replace README.md with a
+   quoted file path. The sender encodes the whole file before playback.
+   Leave the flashing video full screen and keep the pointer off it.
+3. Windows saves `received_<name>` in the current directory after SHA-256
+   verification. Existing files are protected. Use `--output-file restored.bin`
+   to choose a new destination. Press **q** in FFplay after verification to
+   stop playback and remove the temporary video.
+
+### Choosing a speed
+
+The Windows receiver detects the block size. Change speeds on the Mac only.
+Restart the receiver if switching modes during a transfer.
+
+| Mac command | Block | Video FPS | Measured time for 1.2 MB |
+|---|---|---:|---:|
+| `bash send.sh file.zip` (default fast mode) | 2x2 | 30 | 1.25 s |
+| `bash send.sh file.zip steady` | 2x2 | 15 | 1.92 s |
+| `bash send.sh file.zip safe` | 4x4 | 10 | 9.50 s |
+
+These tests used the same 1,200,000 random bytes and 1080p30 Magewell capture.
+Times include Windows receiver startup through verification with playback
+already running. Fast and steady show the median of three runs each. Safe
+shows one baseline run. All files matched the Mac SHA-256.
+
+The receiver defaults to 59.94 FPS capture (`--capture-fps 60`) so it can
+sample each 30 FPS video frame twice. With a 12 MB file in fast mode, three
+receives took 8.02, 15.49 and 8.05 seconds. Encoding on the Mac took another
+5.38 seconds before playback. Missing frames can require another loop.
+
+- If the card cannot open at 59.94 FPS, run `.\receive.bat --capture-fps 30`.
+- If transfers frequently need extra loops, try `steady`. If no transfer
+  is detected, confirm the full white border is visible and try `safe`.
 
 ## Send over HDMI
 
